@@ -1,10 +1,12 @@
 #include "hal_xiaonao.h"
 #include "hal.h"
+#include "board/hal_bridge.h"
 #include "xiaonao_secrets.h"  // made by the build (xiaonao/build.sh), never committed: XIAONAO_WIFI_SSID, _PASSWORD, _NEXT_URL
 #include <application.h>
 #include <board.h>
 #include <cJSON.h>
 #include <esp_heap_caps.h>
+#include <esp_system.h>
 #include <freertos/idf_additions.h>
 #include <mooncake_log.h>
 #include <settings.h>
@@ -29,6 +31,12 @@ void xiaonao::prepare()
             app.SetBool("is_configed", true);
             settings.SetInt("prepared", 1);
         }
+        if (settings.GetInt("prepared", 0) < 2) {  // the head moves for a reason only (AX: 「莫名其妙随机动」)
+            auto config                    = GetHAL().getXiaozhiConfig();
+            config.idleRandomMovementLevel = 0;
+            GetHAL().setXiaozhiConfig(config);
+            settings.SetInt("prepared", 2);
+        }
     }
     auto& ssids      = SsidManager::GetInstance();
     const auto& list = ssids.GetSsidList();
@@ -41,7 +49,11 @@ static std::string next_text()
 {
     auto http = Board::GetInstance().GetNetwork()->CreateHttp(3);
     http->SetTimeout(35000);
-    if (!http->Open("GET", XIAONAO_NEXT_URL)) {
+    // With every wait: battery %, charging, the chip's last reset reason and what last switched the power off and on
+    // (AXP2101 registers 0x21, 0x20), so that a robot found dark can be explained afterwards.
+    if (!http->Open("GET", std::string(XIAONAO_NEXT_URL) + "&power=" + std::to_string(hal_bridge::board_get_battery_level()) + "," +
+                               std::to_string(hal_bridge::board_is_battery_charging()) + "," + std::to_string(esp_reset_reason()) + "," +
+                               std::to_string(hal_bridge::board_get_power_sources()))) {
         vTaskDelay(pdMS_TO_TICKS(10000));
         return "";
     }

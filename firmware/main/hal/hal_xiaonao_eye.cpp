@@ -27,7 +27,6 @@ static constexpr int kSearchMs = 700, kFollowMs = 250;  // between pictures
 static constexpr int64_t kKeepUs = 8 * 1000000;         // after the last face it stops looking around by itself this long
 // tenths of a degree from the middle of the picture to its edge, less than the lens sees, so that it closes in instead of swinging
 static constexpr int kMaxYaw = 1100;
-static constexpr int64_t kSearchEveryUs = 120 * 1000000LL;  // with nobody in view
 static constexpr int kSearch[][2] = {{0, 250}, {-350, 250}, {-700, 250}, {-1050, 250}, {350, 250}, {700, 250}, {1050, 250}, {0, 500}};
 static constexpr float kHalfYaw = 240, kHalfPitch = 180;
 static constexpr float kNear = 0.14f;  // closer to the middle than this: looking at them already
@@ -144,7 +143,7 @@ static void eye_task(void*)
     ESP_LOGI(TAG, "camera on, internal RAM free %u, least %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 
-    int64_t seen = 0, searched = 0, since = esp_timer_get_time();
+    int64_t seen = 0, since = esp_timer_get_time();
     bool locked = false, talking = false;
     Face face;
     uitk::Vector2i from;
@@ -184,12 +183,13 @@ static void eye_task(void*)
         const bool was_talking = talking;
         talking                = Application::GetInstance().GetDeviceState() != kDeviceStateIdle;
         const bool follow      = seen != 0 && now - seen < kKeepUs;
-        if (!follow && ((talking && !was_talking) || now - searched > kSearchEveryUs) && hold(true)) {
-            // Nobody in view: turn from side to side until somebody is. At once when a talk begins.
+        if (!follow && talking && !was_talking && hold(true)) {
+            // A talk begins with nobody in view: turn from side to side until somebody is. Only then: turning by itself
+            // every two minutes looked aimless (AX 2026-12-22).
             for (const auto& at : kSearch) {
                 {
                     LvglLockGuard lock;
-                    motion.moveWithSpeed(at[0], at[1], 450);
+                    motion.moveWithSpeed(at[0], at[1], 250);  // not faster: the supply collapsed in a sweep at 450 (2026-12-22, AXP2101 off source 0x20)
                 }
                 for (int i = 0; i < 20; i++) {
                     vTaskDelay(pdMS_TO_TICKS(100));
@@ -203,7 +203,6 @@ static void eye_task(void*)
                     break;
                 }
             }
-            searched = esp_timer_get_time();
             continue;
         }
         if (!follow) hold(false);

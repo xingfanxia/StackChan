@@ -73,6 +73,8 @@ esp_err_t ApplyIli9342eInit(esp_lcd_panel_io_handle_t panel_io)
 
 class Pmic : public Axp2101 {
 public:
+    static inline int power_sources = 0;
+
     /**
      * @brief axp2101 charge currnet voltage parameters.
      */
@@ -96,6 +98,8 @@ public:
     // Power Init
     Pmic(i2c_master_bus_handle_t i2c_bus, uint8_t addr) : Axp2101(i2c_bus, addr)
     {
+        power_sources = ReadReg(0x21) << 8 | ReadReg(0x20);
+        ESP_LOGI(TAG, "Power: last off by 0x%02x, on by 0x%02x", power_sources >> 8, power_sources & 0xff);
         uint8_t data = ReadReg(0x90);
         data |= 0b10110100;
         WriteReg(0x90, data);
@@ -775,6 +779,11 @@ StackChanCamera* hal_bridge::board_get_camera()
 StackChanCamera* hal_bridge::board_get_eye()
 {
     return ((M5StackCoreS3Board&)Board::GetInstance()).GetEye();
+}
+
+int hal_bridge::board_get_power_sources()
+{
+    return Pmic::power_sources;
 }
 
 int hal_bridge::board_get_battery_level()
