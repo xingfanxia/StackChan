@@ -1,0 +1,28 @@
+--- a/main/application.cc
++++ b/main/application.cc
+@@ -989,6 +989,12 @@
+     protocol_->SendWakeWordDetected(wake_word);
+     SetListeningMode(GetDefaultListeningMode());
+ #else
++    // What the home's server wants said unasked (hal_xiaonao.cpp): it speaks first.
++    if (wake_word.starts_with("[device_call]")) {
++        protocol_->SendWakeWordDetected(wake_word);
++        SetListeningMode(GetDefaultListeningMode());
++        return;
++    }
+     // Set flag to play popup sound after state changes to listening
+     // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
+     play_popup_on_listening_ = true;
+--- a/main/audio/engines/afe_audio_engine.cc
++++ b/main/audio/engines/afe_audio_engine.cc
+@@ -390,7 +390,9 @@
+         }
+     }
+     if (codec_->input_reference()) {
+-        const bool enable_aec = (bits & kWakeWordEnabled) ||
++        // MultiNet leaves no time for echo cancelling while it listens for the wake word (measured on
++        // the CoreS3), and waiting for it means nothing is being played.
++        const bool enable_aec = ((bits & kWakeWordEnabled) && wake_detector_ != WakeDetector::kMultiNet) ||
+                                 (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
+         if (enable_aec) {
+             afe_iface_->enable_aec(afe_data_);

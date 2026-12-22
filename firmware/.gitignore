@@ -66,3 +66,5 @@ sdkconfig.old
 sdkconfig.defaults.local
 
 xiaozhi-esp32/
+
+main/hal/xiaonao_secrets.h

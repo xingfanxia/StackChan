@@ -1,0 +1,85 @@
+#include "hal_xiaonao.h"
+#include "hal.h"
+#include "xiaonao_secrets.h"  // made by the build (xiaonao/build.sh), never committed: XIAONAO_WIFI_SSID, _PASSWORD, _NEXT_URL
+#include <application.h>
+#include <board.h>
+#include <cJSON.h>
+#include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
+#include <mooncake_log.h>
+#include <settings.h>
+#include <ssid_manager.h>
+#include <algorithm>
+#include <memory>
+#include <string>
+
+static const std::string_view _tag = "XIAONAO";
+
+void xiaonao::prepare()
+{
+    {
+        Settings settings("xiaonao", true);
+        if (settings.GetInt("prepared", 0) < 1) {  // once, so that a later choice in SETUP stays
+            auto config                      = GetHAL().getXiaozhiConfig();
+            config.idleShutdownTimeSeconds   = 0;
+            config.allowShutdownWhenCharging = false;
+            config.startAiAgentOnBoot        = true;
+            GetHAL().setXiaozhiConfig(config);
+            Settings app("app_config", true);
+            app.SetBool("is_configed", true);
+            settings.SetInt("prepared", 1);
+        }
+    }
+    auto& ssids      = SsidManager::GetInstance();
+    const auto& list = ssids.GetSsidList();
+    if (std::none_of(list.begin(), list.end(), [](const auto& i) { return i.ssid == XIAONAO_WIFI_SSID; })) {
+        ssids.AddSsid(XIAONAO_WIFI_SSID, XIAONAO_WIFI_PASSWORD);
+    }
+}
+
+static std::string next_text()
+{
+    auto http = Board::GetInstance().GetNetwork()->CreateHttp(3);
+    http->SetTimeout(35000);
+    if (!http->Open("GET", XIAONAO_NEXT_URL)) {
+        vTaskDelay(pdMS_TO_TICKS(10000));
+        return "";
+    }
+    const int status = http->GetStatusCode().value_or(-1);
+    std::string body = status == 200 ? http->ReadAll() : "";
+    http->Close();
+    if (status != 200 && status != 204) {
+        vTaskDelay(pdMS_TO_TICKS(10000));
+    }
+    std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_Parse(body.c_str()), cJSON_Delete);
+    const cJSON* text = root ? cJSON_GetObjectItem(root.get(), "text") : nullptr;
+    return cJSON_IsString(text) ? text->valuestring : "";
+}
+
+static void wait_task(void*)
+{
+    auto& app = Application::GetInstance();
+    while (true) {
+        // Only while idle: a text fetched during a talk would have nowhere to go.
+        if (app.GetDeviceState() != kDeviceStateIdle) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
+        const auto text = next_text();
+        if (text.empty()) {
+            continue;
+        }
+        for (int i = 0; i < 120 && app.GetDeviceState() != kDeviceStateIdle; i++) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+        mclog::tagInfo(_tag, "saying: {}", text);
+        // The server speaks a [device_call] text word for word, then listens for an answer.
+        app.WakeWordInvoke("[device_call]" + text);
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+}
+
+void xiaonao::start()
+{
+    xTaskCreatePinnedToCoreWithCaps(wait_task, "xiaonao", 1024 * 8, nullptr, 2, nullptr, 0, MALLOC_CAP_SPIRAM);
+}

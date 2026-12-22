@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "hal.h"
+#include "hal_xiaonao.h"
 #include <memory>
 #include <mooncake_log.h>
 #include <nvs_flash.h>
@@ -199,6 +200,7 @@ void Hal::startXiaozhi()
     // Start stackchan update task
     xTaskCreatePinnedToCore(_stackchan_update_task, "stackchan", 4096, NULL, 3, NULL, 1);
 
+    xiaonao::start();
     hal_bridge::start_xiaozhi_app();
 }
 

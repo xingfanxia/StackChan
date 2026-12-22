@@ -357,7 +357,7 @@ private:
     Aw9523* aw9523_;
     Ft6336* ft6336_;
     LvglDisplay* display_;
-    StackChanCamera* camera_;
+    StackChanCamera* camera_ = nullptr;
     esp_timer_handle_t touchpad_timer_;
     PowerSaveTimer* power_save_timer_;
     hal_bridge::XiaozhiConfig_t xiaozhi_config_;
@@ -685,7 +685,7 @@ public:
         InitializeFt6336();
         InitializeSpi();
         InitializeIli9342Display();
-        InitializeCamera();
+        // 小闹 has no eyes: the camera is never started, so the model gets no photo tool either.
         StartTouchpadTimer();
         GetBacklight()->RestoreBrightness();
     }
