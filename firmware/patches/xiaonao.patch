@@ -1,3 +1,4 @@
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
 --- a/main/application.cc
 +++ b/main/application.cc
 @@ -989,6 +989,12 @@
@@ -15,7 +16,21 @@
      play_popup_on_listening_ = true;
 --- a/main/audio/engines/afe_audio_engine.cc
 +++ b/main/audio/engines/afe_audio_engine.cc
-@@ -390,7 +390,9 @@
+@@ -91,7 +91,12 @@
+                 wake_word_detected_callback_(wake_word);
+             }
+         });
+-        if (!custom_wake_word_->Initialize(codec_, models_)) {
++        // Its command graph is thousands of small blocks, which malloc puts into internal RAM: 16 bytes were left, and
++        // whatever else asked at that moment (Wi-Fi, a mutex) brought the robot down. Into PSRAM for this one step.
++        heap_caps_malloc_extmem_enable(16);
++        const bool loaded = custom_wake_word_->Initialize(codec_, models_);
++        heap_caps_malloc_extmem_enable(CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL);
++        if (!loaded) {
+             ESP_LOGE(TAG, "Failed to initialize MultiNet wake-word detector");
+             custom_wake_word_.reset();
+             wake_detector_ = WakeDetector::kNone;
+@@ -390,7 +395,9 @@
          }
      }
      if (codec_->input_reference()) {
@@ -26,3 +41,16 @@
                                  (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
          if (enable_aec) {
              afe_iface_->enable_aec(afe_data_);
+--- a/main/audio/engines/afe_audio_engine.h
++++ b/main/audio/engines/afe_audio_engine.h
+@@ -35,7 +35,9 @@
+     bool HasWakeWord() const override;
+     bool IsWakeWordDetectionEnabled() const override;
+     bool IsVoiceProcessingEnabled() const override;
+-    bool IsAfeWakeWord() const override { return HasWakeWord(); }
++    // Asked before listening for the wake word while speaking. MultiNet leaves the Opus decoder too little of the core:
++    // 9 gaps a sentence, up to 1.7 s, against none without it (measured on the CoreS3). A touch still interrupts.
++    bool IsAfeWakeWord() const override { return wake_detector_ == WakeDetector::kWakeNet; }
+     size_t GetFeedSize() const override;
+ 
+     void OnWakeWordDetected(std::function<void(const std::string& wake_word)> callback) override;

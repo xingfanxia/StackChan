@@ -685,7 +685,6 @@ public:
         InitializeFt6336();
         InitializeSpi();
         InitializeIli9342Display();
-        // 小闹 has no eyes: the camera is never started, so the model gets no photo tool either.
         StartTouchpadTimer();
         GetBacklight()->RestoreBrightness();
     }
@@ -712,8 +711,16 @@ public:
         return display_;
     }
 
+    // Hidden from the voice model, which would get a tool that uploads photos. Only hal_xiaonao_eye.cpp looks through it.
     virtual Camera* GetCamera() override
     {
+        return nullptr;
+    }
+    // Started at the first look, which is after the wake word's model has loaded: that takes nearly all internal RAM for
+    // a moment, and with the camera's buffers there already the robot crashed.
+    StackChanCamera* GetEye()
+    {
+        if (camera_ == nullptr) InitializeCamera();
         return camera_;
     }
 
@@ -763,6 +770,11 @@ StackChanCamera* hal_bridge::board_get_camera()
     auto& board = Board::GetInstance();
     auto camera = (StackChanCamera*)board.GetCamera();
     return camera;
+}
+
+StackChanCamera* hal_bridge::board_get_eye()
+{
+    return ((M5StackCoreS3Board&)Board::GetInstance()).GetEye();
 }
 
 int hal_bridge::board_get_battery_level()

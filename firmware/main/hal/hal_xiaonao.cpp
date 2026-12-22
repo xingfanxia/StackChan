@@ -81,5 +81,6 @@ static void wait_task(void*)
 
 void xiaonao::start()
 {
+    start_eye();
     xTaskCreatePinnedToCoreWithCaps(wait_task, "xiaonao", 1024 * 8, nullptr, 2, nullptr, 0, MALLOC_CAP_SPIRAM);
 }
