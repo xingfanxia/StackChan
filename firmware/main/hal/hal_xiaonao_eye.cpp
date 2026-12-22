@@ -1,5 +1,5 @@
 // 小闹 looks at whoever is in front of it. A small grey picture goes to the home's own server (/xiaonao/eye), which
-// answers where the nearest face is and keeps nothing; the CoreS3 has no time left for finding faces beside the wake word.
+// answers where the nearest person's head is and keeps nothing; the CoreS3 has no time left for that beside the wake word.
 #include "hal_xiaonao.h"
 #include "board/hal_bridge.h"
 #include "board/stackchan_camera.h"
@@ -23,12 +23,14 @@ using namespace stackchan;
 static const char* TAG = "XIAONAO-EYE";
 
 static constexpr int kWidth = 320, kHeight = 240;
-static constexpr int kSearchMs = 700, kFollowMs = 250;  // between pictures
+static constexpr int kSearchMs = 400, kFollowMs = 60;  // between pictures
 static constexpr int64_t kKeepUs = 8 * 1000000;         // after the last face it stops looking around by itself this long
 // tenths of a degree from the middle of the picture to its edge, less than the lens sees, so that it closes in instead of swinging
 static constexpr int kMaxYaw = 1100;
 static constexpr int kSearch[][2] = {{0, 250}, {-350, 250}, {-700, 250}, {-1050, 250}, {350, 250}, {700, 250}, {1050, 250}, {0, 500}};
-static constexpr float kHalfYaw = 240, kHalfPitch = 180;
+static constexpr float kHalfYaw = 260, kHalfPitch = 180;
+// Out of view: after this many pictures without the person it looks where they were going, this far and then further
+static constexpr int kMisses = 2, kMissesStill = 6, kChaseStep = 380;
 static constexpr float kNear = 0.14f;  // closer to the middle than this: looking at them already
 
 // Y of a YUYV (or UYVY) frame
@@ -50,12 +52,13 @@ static bool take_grey(uint8_t* out)
 struct Face {
     float x, y;   // its middle, -1 to 1 from the picture's middle: right and down
     float width;  // of the picture's, 0 to 1
+    bool body;    // no face to be seen: the head's place on the body
 };
 
 class Eye {
 public:
     int pictures = 0, faces = 0, moving = 0, blind = 0, lost = 0;
-    int64_t spent = 0;
+    int64_t spent = 0, seeing = 0;
 
     bool init()
     {
@@ -89,6 +92,7 @@ public:
             vTaskDelay(pdMS_TO_TICKS(2000));
             return false;
         }
+        seeing += esp_timer_get_time() - t;
         char answer[48] = {};
         if (!send(answer, sizeof(answer) - 1)) {
             lost++;
@@ -100,6 +104,7 @@ public:
         pictures++;
         if (sscanf(answer, "%f %f %f", &face.x, &face.y, &face.width) != 3) return false;
         faces++;
+        face.body = strstr(answer, "body") != nullptr;
         return true;
     }
 
@@ -144,7 +149,9 @@ static void eye_task(void*)
              (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
 
     int64_t seen = 0, since = esp_timer_get_time();
-    bool locked = false, talking = false;
+    bool locked = false, talking = false, chased = false;
+    int misses = 0;
+    float place = 0, speed = 0;  // where the person is (tenths of a degree, as the head's yaw) and how fast that changes, per second
     Face face;
     uitk::Vector2i from;
     // holds the head: the idle motion stays off it (not while another gesture has it, a shake's)
@@ -155,25 +162,71 @@ static void eye_task(void*)
         return locked;
     };
     auto turn_to_face = [&]() {
-        seen           = esp_timer_get_time();
+        const int64_t at = esp_timer_get_time();
+        const float where = from.x + face.x * kHalfYaw, passed = (at - seen) / 1e6f;
+        speed  = seen != 0 && passed < 3 ? 0.5f * speed + 0.5f * (where - place) / std::max(passed, 0.2f) : 0;
+        place  = where;
+        seen   = at;
+        misses = 0;
+        chased = false;
         const float dx = std::fabs(face.x) > kNear ? face.x : 0, dy = std::fabs(face.y) > kNear * 1.5f ? face.y : 0;
         if (!hold(true) || (dx == 0 && dy == 0)) return;
-        const int yaw   = std::clamp<int>(from.x + dx * kHalfYaw, -kMaxYaw, kMaxYaw);
+        // somebody walking is further on by the time the head is there
+        const float ahead = std::fabs(speed) > 60 && speed * dx > 0 ? std::clamp(speed * 0.6f, -200.0f, 200.0f) : 0;
+        const int yaw     = std::clamp<int>(from.x + dx * kHalfYaw + ahead, -kMaxYaw, kMaxYaw);
         const int pitch = std::clamp<int>(from.y - dy * kHalfPitch, 0, 700);
         LvglLockGuard lock;
         motion.moveWithSpeed(yaw, pitch, 220 + std::fabs(dx) * 200);
-        ESP_LOGI(TAG, "face at %.2f %.2f (%.2f wide): head %d,%d -> %d,%d", face.x, face.y, face.width, (int)from.x, (int)from.y, yaw,
+        ESP_LOGI(TAG, "%s at %.2f %.2f (%.2f wide): head %d,%d -> %d,%d", face.body ? "body" : "face", face.x, face.y, face.width, (int)from.x, (int)from.y, yaw,
                  pitch);
+    };
+
+    auto look_at = [&](int yaw, int pitch) {
+        {
+            LvglLockGuard lock;
+            motion.moveWithSpeed(yaw, pitch, 250);  // not faster: the supply collapsed in a sweep at 450 (2026-12-22, AXP2101 off source 0x20)
+        }
+        for (int i = 0; i < 20; i++) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            LvglLockGuard lock;
+            if (!motion.isMoving()) break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(150));
+        return awake() && eye.look(face, from);
+    };
+    // The person has left the picture: after them, the way they were going; no way known (they sat still): a look to each side.
+    auto chase = [&]() {
+        chased = true;
+        int start, pitch;
+        {
+            LvglLockGuard lock;
+            start = motion.getCurrentAngles().x;
+            pitch = motion.getCurrentAngles().y;
+        }
+        const float way = std::fabs(speed) > 60 ? speed : std::fabs(place - start) > 80 ? place - start : 0;
+        const int side  = way < 0 ? -1 : 1;
+        const int steps[] = {side * kChaseStep, way != 0 ? side * 2 * kChaseStep : -side * kChaseStep, way != 0 ? -side * kChaseStep : 0};
+        for (const int step : steps) {
+            const int yaw = std::clamp(start + step, -kMaxYaw, kMaxYaw);
+            if (look_at(yaw, pitch)) {
+                ESP_LOGI(TAG, "lost at %d, going %d a second: found again at %d", (int)place, (int)speed, yaw);
+                turn_to_face();
+                return;
+            }
+        }
+        ESP_LOGI(TAG, "lost at %d, going %d a second: not found", (int)place, (int)speed);
+        look_at(std::clamp<int>(place, -kMaxYaw, kMaxYaw), pitch);  // where they were last: they may come back
     };
 
     while (true) {
         const int64_t now = esp_timer_get_time();
         if (now - since > 30 * 1000000) {
-            ESP_LOGI(TAG, "30 s: %d pictures (%d ms each), %d with a face; %d times moving, %d no picture, %d no answer; RAM %u",
-                     eye.pictures, eye.pictures ? (int)(eye.spent / 1000 / eye.pictures) : 0, eye.faces, eye.moving, eye.blind, eye.lost,
+            ESP_LOGI(TAG, "30 s: %d pictures (%d ms each, the camera %d), %d with a face; %d times moving, %d no picture, %d no answer; RAM %u",
+                     eye.pictures, eye.pictures ? (int)(eye.spent / 1000 / eye.pictures) : 0,
+                     eye.pictures ? (int)(eye.seeing / 1000 / eye.pictures) : 0, eye.faces, eye.moving, eye.blind, eye.lost,
                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
             eye.pictures = eye.faces = eye.moving = eye.blind = eye.lost = 0;
-            eye.spent                                                    = 0;
+            eye.spent = eye.seeing                                       = 0;
             since                                                        = now;
         }
         if (!awake()) {
@@ -187,17 +240,7 @@ static void eye_task(void*)
             // A talk begins with nobody in view: turn from side to side until somebody is. Only then: turning by itself
             // every two minutes looked aimless (AX 2026-12-22).
             for (const auto& at : kSearch) {
-                {
-                    LvglLockGuard lock;
-                    motion.moveWithSpeed(at[0], at[1], 250);  // not faster: the supply collapsed in a sweep at 450 (2026-12-22, AXP2101 off source 0x20)
-                }
-                for (int i = 0; i < 20; i++) {
-                    vTaskDelay(pdMS_TO_TICKS(100));
-                    LvglLockGuard lock;
-                    if (!motion.isMoving()) break;
-                }
-                vTaskDelay(pdMS_TO_TICKS(150));
-                if (awake() && eye.look(face, from)) {
+                if (look_at(at[0], at[1])) {
                     ESP_LOGI(TAG, "found somebody at %d,%d", (int)from.x, (int)from.y);
                     turn_to_face();
                     break;
@@ -207,7 +250,14 @@ static void eye_task(void*)
         }
         if (!follow) hold(false);
         vTaskDelay(pdMS_TO_TICKS(follow ? kFollowMs : kSearchMs));
-        if (awake() && eye.look(face, from)) turn_to_face();
+        if (!awake()) continue;
+        const int before = eye.pictures;
+        if (eye.look(face, from)) {
+            turn_to_face();
+        } else if (follow && !chased && eye.pictures > before) {
+            const bool going = std::fabs(speed) > 60 || std::fabs(place - from.x) > 80;
+            if (++misses >= (going ? kMisses : kMissesStill) && hold(true)) chase();
+        }
     }
 }
 
