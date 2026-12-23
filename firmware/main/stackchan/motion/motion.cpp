@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: MIT
  */
 #include "motion.h"
+#include <algorithm>
+#include <cstdlib>
 #include "motion_math.h"
 
 using namespace uitk;
@@ -61,6 +63,15 @@ void Motion::moveWithSpeed(int yawAngle, int pitchAngle, int speed)
 {
     _yaw_servo->moveWithSpeed(yawAngle, speed);
     _pitch_servo->moveWithSpeed(pitchAngle, speed);
+}
+
+void Motion::glide(int yawAngle, int pitchAngle, int speed)
+{
+    const auto now = getCurrentAngles();
+    const int way  = std::max(std::abs(yawAngle - now.x), std::abs(pitchAngle - now.y));
+    const int ms   = std::max(way * 1000 / std::max(speed, 1), 150);
+    _yaw_servo->glide(yawAngle, ms);
+    _pitch_servo->glide(pitchAngle, ms);
 }
 
 void Motion::goHome(int speed)

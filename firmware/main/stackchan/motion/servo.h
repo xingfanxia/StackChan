@@ -55,6 +55,12 @@ public:
     void moveWithSpeed(int angle, int speed);
 
     /**
+     * @brief One even move that the servo itself carries out in the given time, without steps from here. For a move that is
+     *        decided once; a new target while moving starts from standstill in all the other ways to move.
+     */
+    void glide(int angle, int ms);
+
+    /**
      * @brief Rotate servo with given velocity
      *
      * @param velocity (-1000, 1000)
@@ -160,6 +166,14 @@ protected:
      * @param angle
      */
     virtual void set_angle_impl(int angle) = 0;
+    virtual void glide_impl(int angle, int ms)
+    {
+        set_angle_impl(angle);
+    }
+    // every 20 ms of a glide: something in the way?
+    virtual void watch_glide_impl(int angle)
+    {
+    }
     virtual bool is_moving_impl()
     {
         return false;
@@ -171,6 +185,8 @@ protected:
 
     uint32_t _last_tick               = 0;
     uint32_t _last_torque_check_tick  = 0;
+    uint32_t _glide_end               = 0;  // 0: no glide
+    int _glide_angle                  = 0;
     bool _snap_to_target_on_rest      = false;
     bool _auto_torque_release_enabled = true;
     bool _auto_angle_sync_enabled     = true;

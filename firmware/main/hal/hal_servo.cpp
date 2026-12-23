@@ -86,6 +86,22 @@ public:
         _scs_bus.WritePos(_config.id, mapped_angle, 20, 0);
     }
 
+    void glide_impl(int angle, int ms) override
+    {
+        check_mode(Mode::Position);
+        _scs_bus.WritePos(_config.id, glide_raw(angle), ms, 0);
+    }
+
+    void watch_glide_impl(int angle) override
+    {
+        update_stall_protection(glide_raw(angle));
+    }
+
+    int glide_raw(int angle) const
+    {
+        return uitk::clamp(_zero_pos + angle * 16 / 5 / 10, _runtime_raw_pos_limit.x, _runtime_raw_pos_limit.y);
+    }
+
     int getCurrentAngle() override
     {
         int current_pos = _scs_bus.ReadPos(_config.id);

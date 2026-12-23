@@ -5,6 +5,7 @@
  */
 #include "servo.h"
 #include <hal/hal.h>
+#include <algorithm>
 
 using namespace uitk;
 
@@ -42,6 +43,14 @@ void Servo::update()
         return;
     }
     _last_tick = GetHAL().millis();
+
+    if (_glide_end != 0) {
+        if (static_cast<int32_t>(_glide_end - _last_tick) > 0) {
+            watch_glide_impl(_glide_angle);
+            return;
+        }
+        _glide_end = 0;
+    }
 
     // Apply animation
     if (!_angle_anim.done()) {
@@ -81,6 +90,15 @@ void Servo::moveWithSpringParams(int angle, float stiffness, float damping)
     update_angle_anim_target(angle);
 }
 
+void Servo::glide(int angle, int ms)
+{
+    angle = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
+    stop_motion_at_angle(angle);  // the animation rests at the target
+    _glide_angle = angle;
+    _glide_end   = std::max<uint32_t>(GetHAL().millis() + ms, 1);
+    glide_impl(angle, ms);
+}
+
 void Servo::moveWithSpeed(int angle, int speed)
 {
     auto spring_options = map_speed_to_spring_options(speed);
@@ -94,7 +112,7 @@ int Servo::getCurrentAngle()
 
 bool Servo::isMoving()
 {
-    return _angle_anim.done() == false || is_moving_impl();
+    return _glide_end != 0 || _angle_anim.done() == false || is_moving_impl();
 }
 
 void Servo::apply_default_spring_options()
@@ -107,7 +125,8 @@ void Servo::apply_default_spring_options()
 
 void Servo::update_angle_anim_target(int angle)
 {
-    angle = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
+    angle      = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
+    _glide_end = 0;
 
     if (_auto_angle_sync_enabled) {
         _angle_anim.teleport(getCurrentAngle());  // Use current angle as start
@@ -121,6 +140,7 @@ void Servo::stop_motion_at_angle(int angle)
     angle = uitk::clamp(angle, _angle_limit.x, _angle_limit.y);
     _angle_anim.teleport(angle);
     _snap_to_target_on_rest = false;
+    _glide_end              = 0;
 }
 
 uitk::SpringOptions_t Servo::map_speed_to_spring_options(int speed)

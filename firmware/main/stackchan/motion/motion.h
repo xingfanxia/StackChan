@@ -96,6 +96,13 @@ public:
     void moveWithSpeed(int yawAngle, int pitchAngle, int speed);
 
     /**
+     * @brief One even move of both servos, there at the same time (Servo::glide)
+     *
+     * @param speed tenths of a degree per second
+     */
+    void glide(int yawAngle, int pitchAngle, int speed);
+
+    /**
      * @brief Move head to home position (0,0)
      *
      * @param speed (0-1000)
