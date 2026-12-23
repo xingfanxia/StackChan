@@ -3,6 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
+#include <hal/hal_xiaonao.h>
 #include "stackchan_display.h"
 #include <esp_log.h>
 #include <esp_err.h>
@@ -267,7 +268,6 @@ void StackChanAvatarDisplay::SetupUI()
     });
 
     stackchan.attachAvatar(std::move(avatar));
-    stackchan.addModifier(std::make_unique<BreathModifier>());
     blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
     stackchan.addModifier(std::make_unique<HeadPetModifier>());
     stackchan.addModifier(std::make_unique<ImuEventModifier>());
@@ -465,6 +465,7 @@ void StackChanAvatarDisplay::SetTheme(Theme* theme)
     auto text_font  = lvgl_theme->text_font()->font();
 
     stackchan.avatar().setSpeechTextFont((void*)text_font);
+    xiaonao::use_font(text_font);
 }
 
 #include <hal/board/hal_bridge.h>
@@ -525,7 +526,7 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
 
     } else if (strcmp(status, Lang::Strings::SPEAKING) == 0) {
         if (speaking_modifier_id_ < 0) {
-            speaking_modifier_id_ = stackchan.addModifier(std::make_unique<SpeakingModifier>(0, 180, false));
+            // the mouth follows the sound (hal_xiaonao_face.cpp), not a clock from the moment a talk's turn begins
         }
 
         GetHAL().setRgbColor(0, 0, 0, 50);
@@ -541,7 +542,7 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
             CreateIdleMotionModifier();
         }
         if (idle_expression_modifier_id_ < 0) {  // with the motion off, one more was added at every return to idle
-            idle_expression_modifier_id_ = stackchan.addModifier(std::make_unique<IdleExpressionModifier>());
+            // the eyes are hal_xiaonao_face.cpp's
         }
 
         _is_xiaozhi_idle = true;

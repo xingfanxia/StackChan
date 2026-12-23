@@ -25,7 +25,7 @@ using namespace stackchan;
 static const char* TAG = "XIAONAO-EYE";
 
 static constexpr int kWidth = 320, kHeight = 240;
-static constexpr int kSearchMs = 300, kFollowMs = 20;  // between pictures
+static constexpr int kSearchMs = 300, kFollowMs = 10;  // between pictures
 static constexpr int64_t kKeepUs = 8 * 1000000;         // after the last face it stops looking around by itself this long
 static constexpr int kMaxYaw = 1100;
 static constexpr int kSearch[][2] = {{0, 250}, {-350, 250}, {-700, 250}, {-1050, 250}, {350, 250}, {700, 250}, {1050, 250}, {0, 500}};
@@ -35,17 +35,24 @@ static constexpr float kHalfYaw = 300, kHalfPitch = 200;
 // 乱动 应该是我人完全出视野了才动」, 「不是连续地动 是脉冲式的一点点挪动」. It turns when their head has been at the picture's edge
 // (kEdge of the way to it) for kAtEdge looks, or is gone past it; then once, in one even move, and looks again after it.
 static constexpr float kEdge = 0.75f;
-static constexpr int kAtEdge = 2, kMisses = 2, kChaseStep = 420;
-static constexpr int kGlide = 750;  // tenths of a degree per second; a sweep's peak at moveWithSpeed 250, which the supply bears
+static constexpr int kAtEdge = 2, kMisses = 2, kMissesMiddle = 5, kChaseStep = 420;
+// AX 2026-12-23: 「我稍微快一点离开他面前 他就跟不上」. Somebody on their way out (tenths of a degree a second) is turned to at once.
+static constexpr float kLeaving = 220;
+static constexpr int kGlide = 1150;  // tenths of a degree per second
 
 // Y of a YUYV (or UYVY) frame
+// The driver has one buffer, filled right after the last picture was taken from it: while pictures follow each other that one
+// is new enough (0.1 s) and there is no wait for the next; after a pause or a move of the head it is old.
+static int64_t taken = 0;
+
 static bool take_grey(uint8_t* out)
 {
     auto eye = hal_bridge::board_get_eye();
     if (eye == nullptr) return false;
     auto lock = eye->TryLockFrame();
-    // the driver has one buffer, filled right after the last picture: the first is old
-    if (!lock.owns_lock() || !eye->StreamCaptures(1)) return false;
+    const bool old = esp_timer_get_time() - taken > 220000;
+    if (!lock.owns_lock() || !eye->StreamCaptures(old ? 1 : 0)) return false;
+    taken = esp_timer_get_time();
     if (eye->GetFrameWidth() != kWidth || eye->GetFrameHeight() != kHeight || eye->GetFrameSize() < kWidth * kHeight * 2) {
         return false;
     }
@@ -116,6 +123,9 @@ public:
         spent += esp_timer_get_time() - t;
         pictures++;
         if (sscanf(answer, "%f %f %f", &face.x, &face.y, &face.width) != 3) return false;
+        const bool cat = strstr(answer, "cat") != nullptr;
+        xiaonao::saw(face.x, face.y, cat);
+        if (cat) return false;  // the eyes follow it, the head is for people
         faces++;
         face.body = strstr(answer, "body") != nullptr;
         return true;
@@ -191,12 +201,13 @@ static void eye_task(void*)
             LvglLockGuard lock;
             motion.glide(yaw, pitch, kGlide);
         }
-        for (int i = 0; i < 40; i++) {
-            vTaskDelay(pdMS_TO_TICKS(50));
+        for (int i = 0; i < 100; i++) {
+            vTaskDelay(pdMS_TO_TICKS(20));
             LvglLockGuard lock;
             if (!motion.isMoving()) break;
         }
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(40));
+        taken = 0;
     };
     // Notes where the person is. center: turn to them wherever in the picture they are (just found), not only from its edge.
     auto see = [&](bool center) {
@@ -209,10 +220,12 @@ static void eye_task(void*)
         chased = false;
         const bool out = std::fabs(face.x) > kEdge || std::fabs(face.y) > kEdge + 0.1f;
         edge           = out ? edge + 1 : 0;
-        if (!hold(true) || !(center || edge >= kAtEdge)) return;
+        const bool leaving = std::fabs(speed) > kLeaving && speed * face.x > 0 && std::fabs(face.x) > 0.3f &&
+                             std::fabs(face.x + speed * 0.4f / kHalfYaw) > 0.95f;
+        if (!hold(true) || !(center || leaving || edge >= kAtEdge)) return;
         edge = 0;
         // a head turned after somebody walking gets there when they are further on
-        const float ahead = std::fabs(speed) > 150 && speed * face.x > 0 ? std::clamp(speed * 0.5f, -250.0f, 250.0f) : 0;
+        const float ahead = std::fabs(speed) > 150 && speed * face.x > 0 ? std::clamp(speed * 0.6f, -350.0f, 350.0f) : 0;
         const int yaw     = where + ahead;
         const int pitch   = std::fabs(face.y) > 0.35f ? from.y - face.y * kHalfPitch : from.y;
         ESP_LOGI(TAG, "%s at %.2f %.2f (%.2f wide), %d a second: head %d,%d -> %d,%d", face.body ? "body" : "face", face.x, face.y, face.width,
@@ -225,7 +238,7 @@ static void eye_task(void*)
         glide(yaw, pitch);
         return awake() && eye.look(face, from);
     };
-    // Gone past the picture's edge: after them that way, twice; then back to where they were last.
+    // Gone past the picture's edge: after them that way, twice; then the head goes back to the middle.
     auto chase = [&](int side) {
         chased = true;
         uitk::Vector2i start;
@@ -236,12 +249,12 @@ static void eye_task(void*)
         for (const int step : {kChaseStep, 2 * kChaseStep}) {
             if (look_at(start.x + side * step, start.y)) {
                 ESP_LOGI(TAG, "lost at %d, going %d a second: found again", (int)place, (int)speed);
-                see(false);
+                see(true);
                 return;
             }
         }
         ESP_LOGI(TAG, "lost at %d, going %d a second: not found", (int)place, (int)speed);
-        look_at(start.x, start.y);
+        glide(0, 250);  // AX 2026-12-23: 「找不到人就回到居中」
     };
 
     while (true) {
@@ -282,11 +295,11 @@ static void eye_task(void*)
         if (eye.look(face, from)) {
             see(false);
         } else if (follow && !chased && eye.pictures > before) {
-            // which way: the side they were near or walking to. Last seen in the middle: a look that missed them, or they
-            // are behind something; the head rests.
+            // which way: the side they were near or walking to. Last seen in the middle, hardly moving: more looks first, as
+            // one may just have missed them; then the side they were a little on.
             const float off = place - from.x;
-            const int side  = std::fabs(off) > 0.45f * kHalfYaw ? (off < 0 ? -1 : 1) : std::fabs(speed) > 150 && speed * off > 0 ? (speed < 0 ? -1 : 1) : 0;
-            if (++misses >= kMisses && side != 0 && hold(true)) chase(side);
+            const int sure  = std::fabs(off) > 0.45f * kHalfYaw ? (off < 0 ? -1 : 1) : std::fabs(speed) > 150 && speed * off > 0 ? (speed < 0 ? -1 : 1) : 0;
+            if (++misses >= (sure ? kMisses : kMissesMiddle) && hold(true)) chase(sure ? sure : off < 0 ? -1 : 1);
         }
     }
 }

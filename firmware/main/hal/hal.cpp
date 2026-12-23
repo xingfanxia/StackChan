@@ -152,11 +152,12 @@ static void _stackchan_update_task(void* param)
 
         tools::update_reminders();
 
-        LvglLockGuard lock;
-
+        // a talk needs the time for its sound; not asleep with the display's lock in hand, as it was
         if (!hal_bridge::is_xiaozhi_idle()) {
-            vTaskDelay(pdMS_TO_TICKS(100));
+            vTaskDelay(pdMS_TO_TICKS(40));
         }
+
+        LvglLockGuard lock;
 
         GetStackChan().update();
 

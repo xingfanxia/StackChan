@@ -45,7 +45,7 @@ void xiaonao::prepare()
     }
 }
 
-static const std::string kName = "小闹小闹";  // instead of a text: somebody has called it
+static const std::string kName = "哎小闹";  // instead of a text: somebody has called it
 
 static std::string next_text()
 {
@@ -67,6 +67,7 @@ static std::string next_text()
     }
     std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_Parse(body.c_str()), cJSON_Delete);
     if (root && cJSON_IsTrue(cJSON_GetObjectItem(root.get(), "wake"))) return kName;
+    if (root) xiaonao::show(cJSON_GetObjectItem(root.get(), "clock"), cJSON_GetObjectItem(root.get(), "board"));
     const cJSON* text = root ? cJSON_GetObjectItem(root.get(), "text") : nullptr;
     return cJSON_IsString(text) ? text->valuestring : "";
 }
@@ -101,6 +102,7 @@ static void wait_task(void*)
 
 void xiaonao::start()
 {
+    start_face();
     start_ear();
     start_eye();
     xTaskCreatePinnedToCoreWithCaps(wait_task, "xiaonao", 1024 * 8, nullptr, 2, nullptr, 0, MALLOC_CAP_SPIRAM);

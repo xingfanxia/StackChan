@@ -13,6 +13,25 @@
      // Set flag to play popup sound after state changes to listening
      // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
      play_popup_on_listening_ = true;
+--- a/main/audio/audio_service.cc
++++ b/main/audio/audio_service.cc
+@@ -26,6 +26,8 @@
+ #include "engines/lite_audio_engine.h"
+ #endif
+ 
++namespace xiaonao { void said(const int16_t* data, size_t samples); }  // hal_xiaonao_face.cpp
++
+ #define TAG "AudioService"
+ 
+ AudioService::AudioService() { event_group_ = xEventGroupCreate(); }
+@@ -383,6 +385,7 @@
+             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
+         }
+ 
++        xiaonao::said(task.pcm.data(), task.pcm.size());  // the mouth follows it
+         codec_->OutputData(task.pcm);
+ 
+         /* Update the last output time */
 --- a/main/audio/engines/afe_audio_engine.cc
 +++ b/main/audio/engines/afe_audio_engine.cc
 @@ -91,7 +91,12 @@

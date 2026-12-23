@@ -12,6 +12,8 @@
 
 namespace stackchan::avatar {
 
+inline int face_lift = 0;  // pixels the face stands higher, to leave room below it
+
 /**
  * @brief
  *

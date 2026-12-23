@@ -11,8 +11,8 @@ using namespace stackchan::avatar;
 
 static const int _eye_size            = 16;
 static const Vector2i _eye_pos        = Vector2i(-70, -16);
-static const Vector2i _eye_min_offset = Vector2i(-16, -16);
-static const Vector2i _eye_max_offset = Vector2i(16, 16);
+static const Vector2i _eye_min_offset = Vector2i(-34, -22);  // far enough to see where it looks
+static const Vector2i _eye_max_offset = Vector2i(34, 22);
 static const Vector2i _eye_size_limit = Vector2i(8, 32);
 
 DefaultEyes::DefaultEyes(lv_obj_t* parent, lv_color_t primaryColor, lv_color_t secondaryColor, bool isLeftEye)
@@ -64,7 +64,7 @@ void DefaultEyes::setPosition(const Vector2i& position)
     pos_x += map_range(_position.x, -100, 100, _eye_min_offset.x, _eye_max_offset.x);
     auto pos_y = _eye_pos.y + map_range(_position.y, -100, 100, _eye_min_offset.y, _eye_max_offset.y);
 
-    _container->setPos(pos_x, pos_y);
+    _container->setPos(pos_x, pos_y - face_lift);
     _eyelid->setY(_eyelid_offset_y);
 }
 

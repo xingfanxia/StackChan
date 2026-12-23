@@ -22,7 +22,7 @@ public:
      * @param openIntervalMs 睁眼持续时间
      * @param closeIntervalMs 闭眼持续时间（瞬间）
      */
-    BlinkModifier(uint32_t destroyAfterMs = 0, uint32_t openIntervalMs = 5200, uint32_t closeIntervalMs = 200)
+    BlinkModifier(uint32_t destroyAfterMs = 0, uint32_t openIntervalMs = 5200, uint32_t closeIntervalMs = 130)
         : _open_interval_ms(openIntervalMs), _close_interval_ms(closeIntervalMs)
     {
         uint32_t now = GetHAL().millis();
@@ -85,8 +85,9 @@ public:
                 // 闭眼 -> 睁眼
                 _state = State::OPEN;
                 // 睁眼时间可以加一点随机抖动，看起来更自然
-                uint32_t jitter  = Random::getInstance().getInt(0, 500);
-                _next_state_tick = now + _open_interval_ms + jitter;
+                // one in five is a double blink
+                auto& random     = Random::getInstance();
+                _next_state_tick = now + (random.getInt(0, 4) == 0 ? 160 : random.getInt(_open_interval_ms * 2 / 5, _open_interval_ms * 6 / 5));
 
                 apply_eye_weights(stackchan, _left_eye_weight, _right_eye_weight);
             }

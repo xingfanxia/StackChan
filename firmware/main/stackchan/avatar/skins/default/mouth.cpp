@@ -42,7 +42,7 @@ void DefaultMouth::setPosition(const Vector2i& position)
     auto pos_x = _mouth_pos.x + map_range(_position.x, -100, 100, _mouth_min_offset.x, _mouth_max_offset.x);
     auto pos_y = _mouth_pos.y + map_range(_position.y, -100, 100, _mouth_min_offset.y, _mouth_max_offset.y);
 
-    _mouth->setPos(pos_x, pos_y);
+    _mouth->setPos(pos_x, pos_y - face_lift);
 }
 
 void DefaultMouth::setWeight(int weight)
