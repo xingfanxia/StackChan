@@ -45,6 +45,8 @@ void xiaonao::prepare()
     }
 }
 
+static const std::string kName = "小闹小闹";  // instead of a text: somebody has called it
+
 static std::string next_text()
 {
     auto http = Board::GetInstance().GetNetwork()->CreateHttp(3);
@@ -64,6 +66,7 @@ static std::string next_text()
         vTaskDelay(pdMS_TO_TICKS(10000));
     }
     std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_Parse(body.c_str()), cJSON_Delete);
+    if (root && cJSON_IsTrue(cJSON_GetObjectItem(root.get(), "wake"))) return kName;
     const cJSON* text = root ? cJSON_GetObjectItem(root.get(), "text") : nullptr;
     return cJSON_IsString(text) ? text->valuestring : "";
 }
@@ -81,6 +84,11 @@ static void wait_task(void*)
         if (text.empty()) {
             continue;
         }
+        if (text == kName) {
+            if (app.GetDeviceState() == kDeviceStateIdle) app.WakeWordInvoke(kName);  // it may have been touched meanwhile
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            continue;
+        }
         for (int i = 0; i < 120 && app.GetDeviceState() != kDeviceStateIdle; i++) {
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
@@ -93,6 +101,7 @@ static void wait_task(void*)
 
 void xiaonao::start()
 {
+    start_ear();
     start_eye();
     xTaskCreatePinnedToCoreWithCaps(wait_task, "xiaonao", 1024 * 8, nullptr, 2, nullptr, 0, MALLOC_CAP_SPIRAM);
 }
