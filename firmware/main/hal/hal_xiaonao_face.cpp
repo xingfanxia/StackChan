@@ -3,6 +3,8 @@
 // loudspeaker; while it waits, the face moves up and the time and the home's news (/xiaonao/next, "board") stand below it.
 // Fingers (AX, the same evening: 「点按 长按 左右划 上下划 让我去看不同的 information」): sideways through the pages the server wrote
 // ("pages"), up and down through a page's rows or the news, a tap to talk (on a page: back), a long press to hear it read.
+// In a talk (AX 2026-12-24: 「在听我的声音和思考准备 response 的时候 需要有对应的 animation」): while it listens the ears are pricked, the pupils
+// wide and bars on the table's edge go with the voice; while it thinks it looks up and about, an ear twitches and paw prints walk by.
 #include "hal_xiaonao.h"
 #include "xiaonao_secrets.h"  // XIAONAO_NEXT_URL
 #include "board/hal_bridge.h"
@@ -35,6 +37,8 @@ constexpr int kSleepS = 300;  // nobody for this long: it sleeps, the screen dim
 std::atomic<float> seen_x{0}, seen_y{0};
 std::atomic<int64_t> person_at{0}, cat_at{0}, sound_at{0};
 std::atomic<int> loudness{0};
+std::atomic<int> voice{0};              // of whoever talks to it, over the room's noise, 0 to 100
+std::atomic<int64_t> voice_at{0}, voice_since{0};  // when it was last there; when this stretch of it began
 
 struct Card {
     std::string text;
@@ -120,9 +124,10 @@ public:
         if (act_ != Act::None && now > act_end_) stop(face);
         if (waiting && !asleep_ && page_ == 0 && act_ == Act::None && now > next_act_ && clock_base >= 0) begin(face, company, now);
 
-        if (page_ == 0) look(face, company, talking && !sounding, now);
+        attend(face, state, sounding, now);
+        if (page_ == 0) look(face, company, now);
         mouth(face, talking, sounding);
-        board(face, waiting, now);
+        board(face, waiting && now > demo_until_, now);
     }
 
 private:
@@ -140,6 +145,102 @@ private:
     lv_obj_t* glass_ = nullptr;  // over everything: takes the fingers, and is the paper of a page
     int page_ = 0, top_ = 0;     // 0: the face; the first row shown
     int64_t touched_ = 0, talked_ = 0, read_at_ = -100 * 1000000LL;
+    enum class Mind { Rest, Listen, Think };
+    Mind mind_ = Mind::Rest, demo_ = Mind::Rest;
+    int64_t demo_until_ = 0, mind_since_ = 0, state_since_ = 0, spoke_at_ = 0;
+    int state_ = -1;
+    bool cleared_ = false;
+    lv_obj_t* sign_ = nullptr;  // on the table's edge, between the paws: the bars or the paw prints
+    int bars_[4] = {};          // the voice, newest first: from the middle bar outward
+    int64_t signed_at_ = 0;
+
+    // Which of the two it does, and shows it. What the server does is not told: a sentence has ended when the voice has been gone for
+    // 0.7 s (the server needs about as long), and it thinks until its own voice is heard, and again when that stops for long.
+    void attend(avatar::Avatar& face, DeviceState state, bool sounding, int64_t now)
+    {
+        if (state != state_) {
+            state_       = state;
+            state_since_ = now;
+            spoke_at_    = 0;
+            cleared_     = false;
+        }
+        if (sounding) spoke_at_ = now;
+        const bool said = voice_since > state_since_ + 300000 && voice_at - voice_since > 250000;
+        Mind to         = Mind::Rest;
+        if (state == kDeviceStateListening) to = said && now - voice_at > 700000 && now - voice_at < 6000000 ? Mind::Think : Mind::Listen;
+        else if (state == kDeviceStateSpeaking && !sounding && now - (spoke_at_ ? spoke_at_ : now - 9000000) > 1500000) to = Mind::Think;
+        if (now < demo_until_) to = demo_;
+        // the last sentence stays to be read until they talk, or 2.5 s
+        if (to != Mind::Rest && !cleared_ && (state != kDeviceStateListening || said || now - state_since_ > 2500000)) {
+            cleared_ = true;
+            face.clearSpeech();
+        }
+        if (sounding) cleared_ = false;
+        if (to != mind_) {
+            mind_       = to;
+            mind_since_ = now;
+            std::fill(std::begin(bars_), std::end(bars_), 0);
+            for (auto* eye : {&face.leftEye(), &face.rightEye()}) eye->setSize(to == Mind::Listen ? 70 : 0);
+            face.mouth().setRotation(to == Mind::Think ? 70 : 0);
+            if (to == Mind::Rest) avatar::CatAvatar::ears(0, 0);
+        }
+        if (sign_ == nullptr) return;
+        const bool shown = to != Mind::Rest && (cleared_ || now < demo_until_);
+        if (lv_obj_has_flag(sign_, LV_OBJ_FLAG_HIDDEN) == shown) shown ? lv_obj_remove_flag(sign_, LV_OBJ_FLAG_HIDDEN) : lv_obj_add_flag(sign_, LV_OBJ_FLAG_HIDDEN);
+        if (to == Mind::Rest || now - signed_at_ < 75000) return;
+        signed_at_ = now;
+        if (to == Mind::Listen) {
+            int v = now - voice_at < 200000 ? voice.load() : 0;
+            if (now < demo_until_) v = 50 + 45 * std::sin(now / 1.7e5);
+            std::copy_backward(bars_, bars_ + 3, bars_ + 4);
+            bars_[0]      = v;
+            const int ear = std::max(v, bars_[1]) > 35 ? 2 : 1;
+            avatar::CatAvatar::ears(ear, ear);
+        } else {
+            const int beat = (now - mind_since_) / 150000 % 22;  // every 3.3 s one ear, then the other
+            avatar::CatAvatar::ears(beat == 8 || beat == 10 ? 2 : 0, beat == 18 || beat == 20 ? 2 : 0);
+        }
+        if (shown) lv_obj_invalidate(sign_);
+    }
+
+    void draw_sign(lv_layer_t* layer)
+    {
+        lv_area_t in;
+        lv_obj_get_coords(sign_, &in);
+        const int64_t now = now_us();
+        lv_draw_rect_dsc_t dot;
+        lv_draw_rect_dsc_init(&dot);
+        dot.radius       = LV_RADIUS_CIRCLE;
+        const auto spot = [&](float x, float y, float w, float h) {
+            const int x1 = std::lround(in.x1 + x - w / 2), y1 = std::lround(in.y1 + y - h / 2);
+            const lv_area_t at{x1, y1, x1 + static_cast<int>(std::lround(w)) - 1, y1 + static_cast<int>(std::lround(h)) - 1};
+            lv_draw_rect(layer, &dot, &at);
+        };
+        const float middle = kSignW / 2.0f, half = kSignH / 2.0f;
+        if (mind_ == Mind::Listen) {
+            dot.bg_color = lv_color_hex(0xFFD98A);
+            for (int i = 0; i < 7; i++) {
+                const int from = std::abs(i - 3);
+                const float h  = 8 + 1.5f * std::sin(now / 3e5f + i) + bars_[from] * (36 - from * 6) / 100.0f;
+                spot(middle + (i - 3) * 14, half, 8, h);
+            }
+        } else if (mind_ == Mind::Think) {
+            const float walk = (now - mind_since_) / 1.5e6f;  // one after another, as if it walked past
+            for (int i = 0; i < 3; i++) {
+                float t = walk - i * 0.22f;
+                t -= std::floor(t);
+                const float up = t < 0.5f && walk > i * 0.22f ? std::sin(t * 2 * static_cast<float>(M_PI)) : 0;
+                dot.bg_color   = lv_color_mix(lv_color_hex(0xFFFAEE), lv_color_hex(0x4B9874), std::lround(up * 255));
+                const float x = middle + (i - 1) * 34, y = half + 3 - up * 6;
+                spot(x, y + 5, 15, 11);
+                spot(x - 9, y - 2, 6, 7);
+                spot(x - 3.5f, y - 7, 6, 8);
+                spot(x + 3.5f, y - 7, 6, 8);
+                spot(x + 9, y - 2, 6, 7);
+            }
+        }
+    }
+    static constexpr int kSignW = 108, kSignH = 48;
 
     static int first_row(int page)  // of the page after its title; rows.size() + 1 if there is no such page
     {
@@ -285,6 +386,11 @@ public:
     void turn(int page)
     {
         touched_ = now_us();
+        if (page == -2 || page == -3) {
+            demo_       = page == -2 ? Mind::Listen : Mind::Think;
+            demo_until_ = touched_ + 3000000;
+            page        = 0;
+        }
         turn_to(page <= page_count() ? page : 0);
     }
 
@@ -383,14 +489,14 @@ private:
         }
     }
 
-    void look(avatar::Avatar& face, bool company, bool thinking, int64_t now)
+    void look(avatar::Avatar& face, bool company, int64_t now)
     {
         float to_x = 0, to_y = 0;
         if (act_ == Act::Glance) {
             to_y = 95;  // at what is written below
-        } else if (thinking) {
-            to_x = 45;
-            to_y = -80;
+        } else if (mind_ == Mind::Think) {  // up and to one side, then the other
+            to_x = (now - mind_since_) / 1600000 % 2 ? -80 : 80;
+            to_y = -90;
         } else if (!asleep_ && now - std::max(person_at.load(), cat_at.load()) < 700000) {
             // the picture's right is the robot's right, the left of the screen
             to_x = -95 * std::clamp(seen_x.load() * 1.2f, -1.0f, 1.0f);
@@ -443,6 +549,12 @@ private:
             lv_obj_align(news_, LV_ALIGN_CENTER, 0, 106);
             lv_obj_add_flag(time_, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(news_, LV_OBJ_FLAG_HIDDEN);
+            sign_ = lv_obj_create(lv_screen_active());
+            lv_obj_remove_style_all(sign_);
+            lv_obj_set_size(sign_, kSignW, kSignH);
+            lv_obj_align(sign_, LV_ALIGN_CENTER, 0, 90);
+            lv_obj_add_flag(sign_, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_event_cb(sign_, [](lv_event_t* e) { static_cast<Face*>(lv_event_get_user_data(e))->draw_sign(lv_event_get_layer(e)); }, LV_EVENT_DRAW_MAIN, this);
             lay_glass();
         }
         if (lv_obj_has_flag(time_, LV_OBJ_FLAG_HIDDEN) == show) {
@@ -492,12 +604,34 @@ void xiaonao::said(const int16_t* data, size_t samples)
     if (loudness > 60) sound_at = now_us();
 }
 
+void xiaonao::heard(const int16_t* data, size_t samples)
+{
+    static float floor = 100;
+    int64_t sum        = 0;
+    for (size_t i = 0; i < samples; i += 4) sum += std::abs(data[i]);
+    const float level = samples ? sum * 4.0f / samples : 0;
+    floor             = std::clamp(level < floor ? floor + (level - floor) * 0.3f : floor * 1.004f, 20.0f, 1500.0f);
+    const float over  = std::log2(std::max(level, 1.0f) / floor);
+    voice             = std::clamp(static_cast<int>((over - 1) * 25), 0, 100);
+    if (over < 1.6f || level < 120) return;
+    const int64_t now = now_us();
+    if (now - voice_at > 700000) voice_since = now;
+    voice_at = now;
+}
+
 void xiaonao::send_screen(int page)
 {
     lv_draw_buf_t* picture = nullptr;
+    if (page < -1) {
+        {
+            LvglLockGuard lock;
+            if (the_face) the_face->turn(page);
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000 + esp_timer_get_time() % 700));
+    }
     {
         LvglLockGuard lock;
-        if (the_face) the_face->turn(page);
+        if (the_face && page >= -1) the_face->turn(page);
         picture = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB565);
     }
     if (picture == nullptr) return;

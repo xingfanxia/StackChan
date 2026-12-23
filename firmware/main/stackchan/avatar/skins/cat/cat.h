@@ -9,9 +9,12 @@ class CatAvatar : public Avatar {
 public:
     ~CatAvatar() override;
     void init(lv_obj_t* parent, const lv_font_t* font = &lv_font_montserrat_16);
+    static void ears(int left, int right);  // of the cat on the screen: 0 at rest, 1 and 2 pricked
 
 private:
     lv_obj_t* panel_ = nullptr;
+    lv_obj_t *ear_l_ = nullptr, *ear_r_ = nullptr;
+    static CatAvatar* there_;
 };
 
 class CatEye : public Feature {

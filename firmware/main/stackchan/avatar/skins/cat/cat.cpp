@@ -21,10 +21,14 @@ LV_IMAGE_DECLARE(cat_mouth_0);
 LV_IMAGE_DECLARE(cat_mouth_1);
 LV_IMAGE_DECLARE(cat_mouth_2);
 LV_IMAGE_DECLARE(cat_mouth_3);
+LV_IMAGE_DECLARE(cat_ear_l_1);
+LV_IMAGE_DECLARE(cat_ear_l_2);
+LV_IMAGE_DECLARE(cat_ear_r_1);
+LV_IMAGE_DECLARE(cat_ear_r_2);
 }
 
 // the places of cat_art.py's scene()
-static constexpr int kEyeL = 113, kEyeR = 206, kEyeY = 99, kEye = 64, kPupil = 36, kMouthY = 113, kMouth = 64;
+static constexpr int kEyeL = 113, kEyeR = 206, kEyeY = 99, kEye = 64, kPupil = 36, kMouthY = 113, kMouth = 64, kEarL = 52, kEarR = 188;
 
 static lv_obj_t* picture(lv_obj_t* parent, const lv_image_dsc_t* what)
 {
@@ -52,6 +56,12 @@ void CatAvatar::init(lv_obj_t* parent, const lv_font_t* font)
     lv_obj_align(panel_, LV_ALIGN_CENTER, 0, 0);
     lv_obj_remove_flag(panel_, LV_OBJ_FLAG_SCROLLABLE);
     picture(panel_, &cat_back);
+    ear_l_ = picture(panel_, &cat_ear_l_1);
+    ear_r_ = picture(panel_, &cat_ear_r_1);
+    lv_obj_set_pos(ear_l_, kEarL, 0);
+    lv_obj_set_pos(ear_r_, kEarR, 0);
+    there_ = this;
+    ears(0, 0);
     _key_elements.leftEye  = std::make_unique<CatEye>(panel_, true);
     _key_elements.rightEye = std::make_unique<CatEye>(panel_, false);
     _key_elements.mouth    = std::make_unique<CatMouth>(panel_);
@@ -59,8 +69,20 @@ void CatAvatar::init(lv_obj_t* parent, const lv_font_t* font)
     _key_elements.speechBubble = std::make_unique<DefaultSpeechBubble>(panel_, lv_color_hex(0xFFFAEE), lv_color_hex(0x17462F), font);
 }
 
+CatAvatar* CatAvatar::there_ = nullptr;
+
+void CatAvatar::ears(int left, int right)
+{
+    if (there_ == nullptr) return;
+    if (left) show(there_->ear_l_, left > 1 ? &cat_ear_l_2 : &cat_ear_l_1);
+    if (right) show(there_->ear_r_, right > 1 ? &cat_ear_r_2 : &cat_ear_r_1);
+    hide(there_->ear_l_, left == 0);
+    hide(there_->ear_r_, right == 0);
+}
+
 CatAvatar::~CatAvatar()
 {
+    if (there_ == this) there_ = nullptr;
     _key_elements = {};  // they are on the panel
     if (panel_) lv_obj_delete(panel_);
 }

@@ -19,12 +19,20 @@
  #include "engines/lite_audio_engine.h"
  #endif
  
-+namespace xiaonao { void said(const int16_t* data, size_t samples); }  // hal_xiaonao_face.cpp
++namespace xiaonao { void said(const int16_t* data, size_t samples); void heard(const int16_t* data, size_t samples); }  // hal_xiaonao_face.cpp
 +
  #define TAG "AudioService"
  
  AudioService::AudioService() { event_group_ = xEventGroupCreate(); }
-@@ -383,6 +385,7 @@
+@@ -90,6 +92,7 @@
+     audio_engine_ = std::make_unique<LiteAudioEngine>();
+ #endif
+     audio_engine_->OnOutput([this](std::vector<int16_t>&& data) {
++        xiaonao::heard(data.data(), data.size());  // the ears and the bars follow it
+         PushTaskToEncodeQueue(kAudioTaskTypeEncodeToSendQueue, std::move(data));
+     });
+     audio_engine_->OnVadStateChange([this](bool speaking) {
+@@ -383,6 +386,7 @@
              callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
          }
  
