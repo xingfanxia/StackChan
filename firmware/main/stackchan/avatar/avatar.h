@@ -4,5 +4,6 @@
  * SPDX-License-Identifier: MIT
  */
 #pragma once
+#include "skins/cat/cat.h"
 #include "skins/default/default.h"
 #include "decorators/decorators.h"

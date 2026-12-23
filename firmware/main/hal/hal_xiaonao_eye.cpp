@@ -28,6 +28,9 @@ static constexpr int kWidth = 320, kHeight = 240;
 static constexpr int kSearchMs = 300, kFollowMs = 10;  // between pictures
 static constexpr int64_t kKeepUs = 8 * 1000000;         // after the last face it stops looking around by itself this long
 static constexpr int kMaxYaw = 1100;
+// AX 2026-12-23: 「它现在乱动头的频率太高了 而且…电机噪音巨吵 还是先没必要不乱动了吧」. The eyes on the screen still follow; the head turns
+// only when it is told to (the tool set_head_angles). Everything below that turns it is kept for a quieter motor.
+static constexpr bool kTurnsHead = false;
 static constexpr int kSearch[][2] = {{0, 250}, {-350, 250}, {-700, 250}, {-1050, 250}, {350, 250}, {700, 250}, {1050, 250}, {0, 500}};
 // tenths of a degree from the middle of the picture to its edge, about
 static constexpr float kHalfYaw = 300, kHalfPitch = 200;
@@ -222,7 +225,7 @@ static void eye_task(void*)
         edge           = out ? edge + 1 : 0;
         const bool leaving = std::fabs(speed) > kLeaving && speed * face.x > 0 && std::fabs(face.x) > 0.3f &&
                              std::fabs(face.x + speed * 0.4f / kHalfYaw) > 0.95f;
-        if (!hold(true) || !(center || leaving || edge >= kAtEdge)) return;
+        if (!kTurnsHead || !hold(true) || !(center || leaving || edge >= kAtEdge)) return;
         edge = 0;
         // a head turned after somebody walking gets there when they are further on
         const float ahead = std::fabs(speed) > 150 && speed * face.x > 0 ? std::clamp(speed * 0.6f, -350.0f, 350.0f) : 0;
@@ -276,7 +279,7 @@ static void eye_task(void*)
         const bool was_talking = talking;
         talking                = Application::GetInstance().GetDeviceState() != kDeviceStateIdle;
         const bool follow      = seen != 0 && now - seen < kKeepUs;
-        if (!follow && talking && !was_talking && hold(true)) {
+        if (kTurnsHead && !follow && talking && !was_talking && hold(true)) {
             // A talk begins with nobody in view: turn from side to side until somebody is. Only then: turning by itself
             // every two minutes looked aimless (AX 2026-12-22).
             for (const auto& at : kSearch) {
@@ -294,7 +297,7 @@ static void eye_task(void*)
         const int before = eye.pictures;
         if (eye.look(face, from)) {
             see(false);
-        } else if (follow && !chased && eye.pictures > before) {
+        } else if (kTurnsHead && follow && !chased && eye.pictures > before) {
             // which way: the side they were near or walking to. Last seen in the middle, hardly moving: more looks first, as
             // one may just have missed them; then the side they were a little on.
             const float off = place - from.x;

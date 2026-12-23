@@ -746,7 +746,8 @@ public:
         if (level != PowerSaveLevel::LOW_POWER) {
             power_save_timer_->WakeUp();
         }
-        WifiBoard::SetPowerSaveLevel(level);
+        // It is always on USB. Asleep between beacons after a talk, the Wi-Fi held back the sound for 6 s: deaf to its name.
+        WifiBoard::SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
     }
 
     virtual Backlight* GetBacklight() override

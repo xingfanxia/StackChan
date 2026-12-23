@@ -68,3 +68,6 @@ sdkconfig.defaults.local
 xiaozhi-esp32/
 
 main/hal/xiaonao_secrets.h
+
+# the cat (AX's own art): copied here by ax-home build-firmware.sh
+main/stackchan/avatar/skins/cat/cat_art.c

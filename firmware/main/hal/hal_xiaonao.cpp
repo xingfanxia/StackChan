@@ -5,6 +5,7 @@
 #include <application.h>
 #include <board.h>
 #include <cJSON.h>
+#include <esp_app_desc.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <freertos/idf_additions.h>
@@ -47,15 +48,32 @@ void xiaonao::prepare()
 
 static const std::string kName = "哎小闹";  // instead of a text: somebody has called it
 
+// The server has another firmware than the one that runs (xiaonao_api.py): fetched over the Wi-Fi into the other half of the
+// flash. One that does not come up as far as the server is undone by the boot loader.
+static void upgrade()
+{
+    std::string url = XIAONAO_NEXT_URL;
+    url.replace(url.find("/next"), 5, "/firmware");
+    auto& app = Application::GetInstance();
+    app.Schedule([url, &app]() { app.UpgradeFirmware(url); });
+    vTaskDelay(pdMS_TO_TICKS(150000));  // done, it has restarted before that
+    esp_restart();                      // it failed or hangs (the server restarted meanwhile): the old one goes on
+}
+
 static std::string next_text()
 {
+    static const std::string running = []() {
+        char hash[17];
+        esp_app_get_elf_sha256(hash, sizeof(hash));
+        return std::string(hash);
+    }();
     auto http = Board::GetInstance().GetNetwork()->CreateHttp(3);
     http->SetTimeout(35000);
     // With every wait: battery %, charging, the chip's last reset reason and what last switched the power off and on
     // (AXP2101 registers 0x21, 0x20), so that a robot found dark can be explained afterwards.
     if (!http->Open("GET", std::string(XIAONAO_NEXT_URL) + "&power=" + std::to_string(hal_bridge::board_get_battery_level()) + "," +
                                std::to_string(hal_bridge::board_is_battery_charging()) + "," + std::to_string(esp_reset_reason()) + "," +
-                               std::to_string(hal_bridge::board_get_power_sources()))) {
+                               std::to_string(hal_bridge::board_get_power_sources()) + "&app=" + running)) {
         vTaskDelay(pdMS_TO_TICKS(10000));
         return "";
     }
@@ -67,7 +85,13 @@ static std::string next_text()
     }
     std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_Parse(body.c_str()), cJSON_Delete);
     if (root && cJSON_IsTrue(cJSON_GetObjectItem(root.get(), "wake"))) return kName;
-    if (root) xiaonao::show(cJSON_GetObjectItem(root.get(), "clock"), cJSON_GetObjectItem(root.get(), "board"));
+    if (root && cJSON_IsTrue(cJSON_GetObjectItem(root.get(), "upgrade"))) {
+        if (Application::GetInstance().GetDeviceState() == kDeviceStateIdle) upgrade();
+        return "";
+    }
+    if (root) xiaonao::show(cJSON_GetObjectItem(root.get(), "clock"), cJSON_GetObjectItem(root.get(), "board"),
+                            cJSON_GetObjectItem(root.get(), "pages"), cJSON_IsTrue(cJSON_GetObjectItem(root.get(), "asleep")));
+    if (const cJSON* shot = root ? cJSON_GetObjectItem(root.get(), "shot") : nullptr; cJSON_IsNumber(shot)) xiaonao::send_screen(shot->valueint);
     const cJSON* text = root ? cJSON_GetObjectItem(root.get(), "text") : nullptr;
     return cJSON_IsString(text) ? text->valuestring : "";
 }
